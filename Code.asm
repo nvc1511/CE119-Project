@@ -16,13 +16,319 @@ parser_error:  .word 0
 error_ptr:     .word 0
 parser_op:     .word 60
 
+# ==================================
+# VUNG DU LIEU TV3
+# ==================================
+opt_o1:       .word 0                        # co toi uu O1 (0: tat, 1: bat)
+in_buf:       .space 84                      # bo dem nhap toi da 80 ky tu
+
+str_prompt:   .asciiz "> "
+str_nl:       .asciiz "\n"
+str_eq:       .asciiz " = "
+str_o1:       .asciiz "O1 = "
+str_err1:     .asciiz "Loi E"
+str_err2:     .asciiz " tai cot "
+
+# 6 cau demo Bang 13 voi m = 3 (OP = '<')
+demo_1:       .asciiz "e = a + 5"
+demo_2:       .asciiz "e = a + (b - 3)"
+demo_3:       .asciiz "f = d - b - c"
+demo_4:       .asciiz "g = a + b < d - 70"
+demo_5:       .asciiz "h = (a < b) + (c < d) - 1"
+demo_6:       .asciiz "e = e + 1"
+demo_list:    .word demo_1, demo_2, demo_3, demo_4, demo_5, demo_6
+
+
+
 .text
 .globl main
+# ======================================================================
+# PHAN GIAO DIEN VA DIEU PHOI (TV3)
+# ======================================================================
+
+# --------------------------------------------------------------
+# main: vong lap doc lenh tu ban phim va xu ly theo Bang 8.
+# Input : khong co.
+# Output: thoat bang syscall 10 khi gap dong trong.
+# Doi   : $s0, $s1, $t0, $t1, $a0, $a1, $v0.
+# --------------------------------------------------------------
 main:  
+main_loop:
+    li    $v0, 4
+    la    $a0, str_prompt      # in dau nhac "> "
+    syscall
+
+    li    $v0, 8               # doc chuoi toi da 80 ky tu (+ '\n' + '\0')
+    la    $a0, in_buf
+    li    $a1, 82
+    syscall
+
+    # 1. Kiem tra dong trong -> thoat
+    lbu   $t0, in_buf
+    beq   $t0, $zero, main_exit
+    li    $t1, 10              # ASCII 10 = '\n'
+    beq   $t0, $t1, main_exit
+
+    # 2. Kiem tra lenh '!' -> bat/tat toi uu O1
+    la    $a0, in_buf
+    li    $a1, 33              # ASCII 33 = '!'
+    jal   is_single_cmd
+    bnez  $v0, main_toggle_o1
+
+    # 3. Kiem tra lenh '#' -> che do demo 6 cau
+    la    $a0, in_buf
+    li    $a1, 35              # ASCII 35 = '#'
+    jal   is_single_cmd
+    bnez  $v0, main_demo
+
+    # 4. Cau gan binh thuong
+    la    $a0, in_buf
+    jal   process_stmt
+    j     main_loop
+
+main_toggle_o1:
+    lw    $t0, opt_o1
+    xori  $t0, $t0, 1          # dao 0 <-> 1
+    sw    $t0, opt_o1
+    li    $v0, 4
+    la    $a0, str_o1          # in "O1 = "
+    syscall
+    li    $v0, 1
+    lw    $a0, opt_o1          # in 0 hoac 1
+    syscall
+    li    $v0, 4
+    la    $a0, str_nl
+    syscall
+    j     main_loop
+
+main_demo:
+    li    $s0, 0               # i = 0..5
+main_demo_loop:
+    li    $t0, 6
+    bge   $s0, $t0, main_loop
+    sll   $t1, $s0, 2          # offset = i * 4
+    lw    $s1, demo_list($t1)  # lay dia chi demo[i]
+
+    li    $v0, 4
+    la    $a0, str_prompt      # in "> <cau demo>\n"
+    syscall
+    move  $a0, $s1
+    syscall
+    la    $a0, str_nl
+    syscall
+
+    move  $a0, $s1
+    jal   process_stmt         # bien dich, in hex, chay va in ket qua
+
+    addiu $s0, $s0, 1
+    j     main_demo_loop
+
+main_exit:
+    li    $v0, 10
+    syscall
 
 
+# --------------------------------------------------------------
+# is_single_cmd: kiem tra dong chi gom 1 ky tu lenh (! hoac #).
+# Input : $a0 = dia chi chuoi, $a1 = ma ASCII ky tu lenh.
+# Output: $v0 = 1 neu dung, 0 neu sai.
+# Doi   : $t0, $t1, $t2, $v0.
+# --------------------------------------------------------------
+is_single_cmd:
+    move  $t0, $a0
+isc_skip1:
+    lbu   $t1, 0($t0)
+    li    $t2, 32              # ' '
+    beq   $t1, $t2, isc_inc1
+    li    $t2, 9               # '\t'
+    beq   $t1, $t2, isc_inc1
+    j     isc_check_char
+isc_inc1:
+    addiu $t0, $t0, 1
+    j     isc_skip1
+isc_check_char:
+    bne   $t1, $a1, isc_false
+    addiu $t0, $t0, 1
+isc_skip2:
+    lbu   $t1, 0($t0)
+    li    $t2, 32              # ' '
+    beq   $t1, $t2, isc_inc2
+    li    $t2, 9               # '\t'
+    beq   $t1, $t2, isc_inc2
+    j     isc_check_end
+isc_inc2:
+    addiu $t0, $t0, 1
+    j     isc_skip2
+isc_check_end:
+    beq   $t1, $zero, isc_true
+    li    $t2, 10              # '\n'
+    beq   $t1, $t2, isc_true
+isc_false:
+    li    $v0, 0
+    jr    $ra
+isc_true:
+    li    $v0, 1
+    jr    $ra
 
 
+# --------------------------------------------------------------
+# process_stmt: bien dich mot cau gan, in ma may va chay, hoac bao loi.
+# Input : $a0 = dia chi chuoi nguon.
+# Output: khong co (in ket qua hoac thong bao loi ra man hinh).
+# Stack : 16 byte; 12($sp)=$ra, 8($sp)=$s0, 4($sp)=$s1, 0($sp)=$s2.
+# Doi   : $t*, $a0, $a1, $v0, $v1.
+# --------------------------------------------------------------
+process_stmt:
+    addiu $sp, $sp, -16
+    sw    $ra, 12($sp)
+    sw    $s0, 8($sp)
+    sw    $s1, 4($sp)
+    sw    $s2, 0($sp)
+
+    jal   compile              # $a0 dang la dia chi chuoi nguon
+    bnez  $v0, ps_error        # $v0 != 0 -> nhay xuong in loi
+
+    move  $s0, $v1             # giu chi so bien duoc gan (0..7)
+    la    $s1, code            # con tro duyet vung code
+    lw    $s2, code_ptr        # dia chi ket thuc vung code da ghi
+ps_hex_loop:
+    bge   $s1, $s2, ps_run
+    lw    $a0, 0($s1)          # doc 1 lenh 32-bit
+    li    $v0, 34              # in dang hexa 0x........
+    syscall
+    li    $v0, 4
+    la    $a0, str_nl
+    syscall
+    addiu $s1, $s1, 4
+    j     ps_hex_loop
+
+ps_run:
+    la    $a0, vars            # tham so $a0 = dia chi bang bien vars
+    la    $t9, code            # nhay vao vung code de chay
+    jalr  $t9
+    move  $s1, $v0             # luu ket qua tra ve tu ma may
+
+    # In ket qua: <ten bien> = <gia tri>\n
+    li    $v0, 11
+    addiu $a0, $s0, 97         # doi 0..7 thanh 'a'..'h'
+    syscall
+    li    $v0, 4
+    la    $a0, str_eq
+    syscall
+    li    $v0, 1
+    move  $a0, $s1
+    syscall
+    li    $v0, 4
+    la    $a0, str_nl
+    syscall
+    j     ps_done
+
+ps_error:
+    move  $s0, $v0             # ma loi 1, 2 hoac 3
+    lw    $t0, error_ptr
+    lw    $t1, source_start
+    subu  $t0, $t0, $t1
+    addiu $s1, $t0, 1          # cot = (error_ptr - source_start) + 1
+
+    # In thong bao: Loi E<ma> tai cot <cot>\n
+    li    $v0, 4
+    la    $a0, str_err1
+    syscall
+    li    $v0, 1
+    move  $a0, $s0
+    syscall
+    li    $v0, 4
+    la    $a0, str_err2
+    syscall
+    li    $v0, 1
+    move  $a0, $s1
+    syscall
+    li    $v0, 4
+    la    $a0, str_nl
+    syscall
+
+ps_done:
+    lw    $s2, 0($sp)
+    lw    $s1, 4($sp)
+    lw    $s0, 8($sp)
+    lw    $ra, 12($sp)
+    addiu $sp, $sp, 16
+    jr    $ra
+
+
+# --------------------------------------------------------------
+# compile: bien dich cau gan "var = expr" vao vung code.
+# Input : $a0 = dia chi chuoi nguon (ket thuc bang '\0' hoac '\n').
+# Output: $v0 = 0, $v1 = chi so bien k (0..7) neu thanh cong;
+#         $v0 = 1, 2 hoac 3 neu co loi (kem error_ptr). Khong in ra man hinh.
+# Stack : 16 byte; 12($sp)=$ra, 8($sp)=$s0 (luu chi so bien k).
+# Doi   : $t*, $a0, $v0, $v1; cap nhat src_ptr, source_start, reg_d, code_ptr.
+# --------------------------------------------------------------
+compile:
+    addiu $sp, $sp, -16
+    sw    $ra, 12($sp)
+    sw    $s0, 8($sp)
+
+    # Khoi tao trang thai bien dich moi
+    sw    $a0, source_start    # moc cot 1
+    sw    $a0, src_ptr         # con tro doc bat dau tu dau chuoi
+    sw    $zero, reg_d         # d = 0
+    sw    $zero, parser_error
+    sw    $zero, error_ptr
+    la    $t0, code
+    sw    $t0, code_ptr        # dat con tro ghi ve dau vung code
+
+    # 1. Doc bien ve trai ('a'..'h')
+    jal   peek
+    li    $t0, 97              # 'a'
+    blt   $v0, $t0, compile_E1
+    li    $t0, 104             # 'h'
+    bgt   $v0, $t0, compile_E1
+    addiu $s0, $v0, -97        # k = ky tu - 'a'
+    lw    $t0, src_ptr
+    addiu $t0, $t0, 1          # doc qua ten bien
+    sw    $t0, src_ptr
+
+    # 2. Doc dau '='
+    jal   peek
+    li    $t0, 61              # '='
+    bne   $v0, $t0, compile_E1
+    lw    $t0, src_ptr
+    addiu $t0, $t0, 1          # doc qua '='
+    sw    $t0, src_ptr
+
+    # 3. Phan tich va sinh ma bieu thuc ve phai
+    jal   expr
+    bnez  $v0, compile_err_ret # TV2 da ghi parser_error va error_ptr
+
+    # 4. Kiem tra ky tu thua cuoi dong (chi chap nhan '\0' hoac '\n')
+    jal   peek
+    beq   $v0, $zero, compile_end_ok
+    li    $t0, 10              # '\n'
+    beq   $v0, $t0, compile_end_ok
+    j     compile_E1           # con du ky tu -> loi E1 tai src_ptr
+
+compile_end_ok:
+    move  $a0, $s0             # truyen k cho gen_end
+    jal   gen_end
+    li    $v0, 0               # thanh cong
+    move  $v1, $s0             # tra chi so bien duoc gan
+    j     compile_done
+
+compile_E1:
+    li    $v0, 1
+    sw    $v0, parser_error
+    lw    $t0, src_ptr
+    sw    $t0, error_ptr
+
+compile_err_ret:
+    # $v0 da chua ma loi 1, 2 hoac 3
+
+compile_done:
+    lw    $s0, 8($sp)
+    lw    $ra, 12($sp)
+    addiu $sp, $sp, 16
+    jr    $ra
 
 
 # init: khoi tao con tro code_ptr va d 
