@@ -417,28 +417,75 @@ gen_var:
 # gen_op: $a0 = ky tu phep toan ('+', '-', '<').
 # Sinh TR(d-2) = TR(d-2) phep TR(d-1) ; d--
 gen_op:
-	addi $sp, $sp, -4
-	sw   $ra, 0($sp)
-	li   $a3, 0x20                     # funct cua lenh add
-	beq  $a0, 43, op_go                # '+'
-	li   $a3, 0x22                     # funct cua lenh sub
-	beq  $a0, 45, op_go                # '-'
-	li   $a3, 0x2A                     # funct cua lenh slt 
-op_go:
-	lw   $t8, reg_d
-	li   $t9, 17
-	sub  $a0, $t9, $t8                 # rs = TR(d-2) = 15 - (d-2) = 17 - d
-	addi $a1, $a0, -1                  # rt = TR(d-1) = 15 - (d-1) = 16 - d
-	move $a2, $a0                      # rd = TR(d-2)
-	jal  enc_r
-	move $a0, $v0
-	jal  emit
-	lw   $t8, reg_d
-	addi $t8, $t8, -1                  # d--
-	sw   $t8, reg_d
-	lw   $ra, 0($sp)
-	addi $sp, $sp, 4
-	jr   $ra
+    addi  $sp, $sp, -4
+    sw    $ra, 0($sp)
+
+    move  $t4, $a0             # $t4 = ma ASCII phep toan
+    lw    $t8, reg_d
+    li    $t0, 16
+    subu  $t5, $t0, $t8        # $t5 = TR(d-1) = 15 - (d - 1)
+    li    $t0, 17
+    subu  $t6, $t0, $t8        # $t6 = TR(d-2) = 15 - (d - 2)
+
+    # Kiem tra toi uu O1 khi opt_o1 != 0 va phep toan la '+' hoac '-'
+    lw    $t0, opt_o1
+    beq   $t0, $zero, gen_op_no_o1
+    li    $t0, 43              # '+'
+    beq   $t4, $t0, gen_op_check_o1
+    li    $t0, 45              # '-'
+    bne   $t4, $t0, gen_op_no_o1
+
+gen_op_check_o1:
+    lw    $t8, code_ptr
+    lw    $t0, -4($t8)         # doc lenh vua sinh ngay truoc do
+    srl   $t1, $t0, 16         # lay 16 bit cao: op(6) | rs(5) | rt(5)
+    li    $t2, 0x2000          # op=8 (addi), rs=0 ($zero)
+    or    $t2, $t2, $t5        # rt = TR(d-1)
+    bne   $t1, $t2, gen_op_no_o1
+
+    # Dung mau addi TR(d-1), $zero, n -> xoa lenh cu va thay bang addi TR(d-2)
+    andi  $a3, $t0, 0xFFFF     # lay hang so n
+    li    $t0, 45              # '-'
+    bne   $t4, $t0, gen_op_o1_emit
+    subu  $a3, $zero, $a3      # neu phep tru thi doi dau thanh -n
+gen_op_o1_emit:
+    addi  $t8, $t8, -4         # lui code_ptr de xoa lenh addi cu
+    sw    $t8, code_ptr
+    li    $a0, 8               # op = addi
+    move  $a1, $t6             # rs = TR(d-2)
+    move  $a2, $t6             # rt = TR(d-2)
+    jal   enc_i
+    move  $a0, $v0
+    jal   emit
+    j     gen_op_done
+
+gen_op_no_o1:
+    li    $t0, 43              # '+'
+    bne   $t4, $t0, gen_op_sub
+    li    $a3, 0x20            # funct add
+    j     gen_op_emit
+gen_op_sub:
+    li    $t0, 45              # '-'
+    bne   $t4, $t0, gen_op_slt
+    li    $a3, 0x22            # funct sub
+    j     gen_op_emit
+gen_op_slt:
+    li    $a3, 0x2A            # funct slt (OP cua m = 3 la '<')
+gen_op_emit:
+    move  $a0, $t6             # rs = TR(d-2)
+    move  $a1, $t5             # rt = TR(d-1)
+    move  $a2, $t6             # rd = TR(d-2)
+    jal   enc_r
+    move  $a0, $v0
+    jal   emit
+
+gen_op_done:
+    lw    $t8, reg_d
+    addi  $t8, $t8, -1         # d--
+    sw    $t8, reg_d
+    lw    $ra, 0($sp)
+    addi  $sp, $sp, 4
+    jr    $ra
 # gen_end: $a0 = k. Sinh sw TR(0), 4k($a0) ; add $v0,TR(0),$zero ; jr $ra
 gen_end:
 	addi $sp, $sp, -4
