@@ -272,11 +272,9 @@ compile:
     # Khoi tao trang thai bien dich moi
     sw    $a0, source_start    # moc cot 1
     sw    $a0, src_ptr         # con tro doc bat dau tu dau chuoi
-    sw    $zero, reg_d         # d = 0
     sw    $zero, parser_error
     sw    $zero, error_ptr
-    la    $t0, code
-    sw    $t0, code_ptr        # dat con tro ghi ve dau vung code
+    jal   init
 
     # 1. Doc bien ve trai ('a'..'h')
     jal   peek
